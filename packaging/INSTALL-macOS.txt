@@ -1,0 +1,144 @@
+DomeWarp __VERSION__  —  How To Install  (macOS)
+================================================
+
+Spherical reprojection and warp for fulldome production and fisheye effects.
+An OpenFX plug-in for DaVinci Resolve.
+
+
+REQUIREMENTS
+------------
+  • APPLE SILICON ONLY - NO INTEL SUPPORT
+    Requires an M1, M2, M3 or later Mac. This plug-in will not load on an
+    Intel Mac, and will not run under Rosetta.
+  • macOS 11 (Big Sur) or later
+  • DaVinci Resolve or DaVinci Resolve Studio
+
+
+INSTALL
+-------
+  1. Quit DaVinci Resolve completely if it is running.
+
+  2. Copy "DomeWarp.ofx.bundle" into:
+
+         /Library/OFX/Plugins
+
+     In Finder, press Shift-Command-G and paste that path. If the folder does
+     not exist, create it. Note this is the top-level /Library on your hard
+     drive, NOT the Library inside your home folder.
+
+     You will be asked for your administrator password.
+
+  3. Launch DaVinci Resolve.
+
+  4. Open Preferences and go to the Video Plug-ins tab. Tick DomeWarp if it is
+     not already enabled, save, then quit and relaunch Resolve once more.
+     Plug-ins are only scanned at launch.
+
+
+WHERE TO FIND IT
+----------------
+  Edit page    Effects Library  ->  OpenFX  ->  Filters  ->  Fulldome  ->  DomeWarp
+  Color page   right-click a node  ->  OpenFX  ->  Fulldome  ->  DomeWarp
+
+  Every parameter can be keyframed, on either page.
+
+
+UNINSTALL
+---------
+  Quit Resolve, then delete:
+
+      /Library/OFX/Plugins/DomeWarp.ofx.bundle
+
+
+IF IT DOES NOT APPEAR
+---------------------
+  • Did you relaunch Resolve? Plug-ins are scanned once, at launch.
+  • Is it in the right Library? It must be /Library/OFX/Plugins, not
+    ~/Library/OFX/Plugins.
+  • Is it enabled in Preferences -> Video Plug-ins?
+  • Are you on an Intel Mac? This build is Apple Silicon only and will not
+    appear at all on Intel hardware. Check with the Apple menu -> About This
+    Mac; the Chip line must read "Apple M..." rather than "Intel".
+  • Still missing? Quit Resolve, delete Resolve's plug-in cache, and relaunch:
+        /Library/Application Support/Blackmagic Design/DaVinci Resolve/.ofxinit
+
+
+NOTES ON USE
+------------
+  • Fulldome masters are Equidistant. Most physical fisheye lenses are
+    Equisolid Angle. Setting Input Fisheye Mapping incorrectly bends straight
+    lines in a way that is easy to miss until it is on a dome.
+  • Show Guides draws a lat/long graticule that follows every rotation, camera
+    move and warp. The zenith reads as a dot where the meridians converge; the
+    nadir is a solid cap. Use it to check orientation before committing.
+  • Camera Translate moves the viewer inside the dome. Values beyond 1.0 place
+    the camera outside it, where the dome reads as a receding ball — useful for
+    distant plates and 3D placement.
+
+
+REPORTING A PROBLEM
+-------------------
+  The plug-in can write a diagnostic log. Quit Resolve, then from Terminal:
+
+      DW_LOG=1 "/Applications/DaVinci Resolve/DaVinci Resolve.app/Contents/MacOS/Resolve"
+
+  Reproduce the problem, quit Resolve, and send the file:
+
+      /tmp/DomeWarp.log
+
+  Without DW_LOG set, the log records failures only, and the file will not
+  exist at all unless something has gone wrong.
+
+
+LICENCE AND TERMS OF USE
+------------------------
+  By installing or using DomeWarp you agree to the following.
+
+  1. Ownership. DomeWarp is the property of Kael Alden. You are granted a
+     personal, non-exclusive licence to install and use it. Ownership of the
+     software itself is not transferred to you.
+
+  2. Your work is yours. This licence covers the plug-in only. Kael Alden
+     makes no claim to any images, footage, or other material you produce
+     with it.
+
+  3. What you may not do. You may not sell, rent, sub-licence, or
+     redistribute the plug-in, or attempt to decompile, disassemble, or
+     reverse-engineer it, except where local law expressly permits this
+     regardless of any agreement.
+
+  4. No warranty. DomeWarp is provided "as is", without warranty of any kind,
+     express or implied, including any implied warranties of merchantability,
+     fitness for a particular purpose, or non-infringement. It is not
+     guaranteed to be error-free, to run without interruption, or to be
+     suitable for any particular project.
+
+  5. Use at your own risk. You are responsible for deciding whether the
+     plug-in is fit for your purposes, and for keeping backups of your
+     projects and media. Video software can crash, and crashes can cost
+     unsaved work.
+
+  6. Limitation of liability. To the fullest extent permitted by law, Kael
+     Alden shall not be liable for any loss of data, loss of work, lost
+     profits, missed deadlines, or any indirect, incidental, special, or
+     consequential damages arising from the use of or inability to use the
+     plug-in, even if advised of the possibility of such damages. Where
+     liability cannot be excluded by law, it is limited to the amount you
+     paid for the plug-in.
+
+  7. Your legal rights. Some jurisdictions do not allow the exclusion of
+     implied warranties or the limitation of liability for certain kinds of
+     loss. Where that is the case, the exclusions above apply only to the
+     extent permitted, and your statutory rights as a consumer are
+     unaffected.
+
+  8. Third-party software. DomeWarp incorporates the OpenFX API and Support
+     Library. See the accompanying file "Third-Party Licences.txt".
+     DaVinci Resolve is a product of Blackmagic Design. This plug-in is not
+     affiliated with, endorsed by, or supported by Blackmagic Design.
+
+  If you do not agree to these terms, do not install or use the plug-in;
+  delete it instead.
+
+
+  DomeWarp __VERSION__  —  Copyright (c) 2026 Kael Alden. All rights reserved.

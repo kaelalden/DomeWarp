@@ -1,0 +1,27 @@
+# build output
+build/
+build-*/
+*.air
+*.metallib
+*.ofx
+*.ofx.bundle/
+
+# vendored SDK, fetched by cmake on first configure
+extern/
+
+# test artifacts
+*.ppm
+*.png
+
+# macOS
+.DS_Store
+
+# editors
+.vscode/
+.idea/
+*.xcodeproj/
+*.xcworkspace/
+build-release/
+scripts/release.config
+dist/
+*.zip

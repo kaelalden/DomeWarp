@@ -1,0 +1,6 @@
+# Copy to scripts/release.config and fill in. That file is gitignored.
+# List identities with: security find-identity -v -p codesigning
+DW_SIGN_IDENTITY="Developer ID Application: Your Name (TEAMID)"
+
+# Created with: xcrun notarytool store-credentials "DomeWarp" ...
+DW_NOTARY_PROFILE="DomeWarp"
