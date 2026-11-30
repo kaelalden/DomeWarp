@@ -4,3 +4,7 @@ DW_SIGN_IDENTITY="Developer ID Application: Your Name (TEAMID)"
 
 # Created with: xcrun notarytool store-credentials "DomeWarp" ...
 DW_NOTARY_PROFILE="DomeWarp"
+
+# Installer certificate for the .pkg (a different certificate from the
+# Application one). Check: security find-identity -v | grep "Developer ID Installer"
+DW_INSTALLER_IDENTITY="Developer ID Installer: Your Name (TEAMID)"

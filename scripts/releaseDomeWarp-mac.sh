@@ -14,6 +14,7 @@
 #   --no-notarize   sign but skip notarisation (fast iteration)
 #   --no-install    do not copy into /Library/OFX/Plugins
 #   --keep-build    reuse the existing build directory
+#   --no-pkg        skip the .pkg installer (zip only)
 #
 # One-time setup, before the first signed release:
 #
@@ -33,6 +34,11 @@
 #      in your identity and profile name. That file is gitignored; do not
 #      commit it.
 #
+#   4. For the .pkg installer, also create a "Developer ID Installer"
+#      certificate (a different certificate from the Application one) and set
+#      DW_INSTALLER_IDENTITY in scripts/release.config. Confirm it is there
+#      with:  security find-identity -v | grep "Developer ID Installer"
+#
 set -euo pipefail
 
 # ----------------------------------------------------------------- settings --
@@ -48,6 +54,7 @@ RESOLVE_CACHE="/Library/Application Support/Blackmagic Design/DaVinci Resolve/.o
 DO_SIGN=1
 DO_NOTARIZE=1
 DO_INSTALL=1
+DO_PKG=1
 KEEP_BUILD=0
 ARCHS="arm64"          # Apple Silicon only; Intel is not a target
 
@@ -56,8 +63,9 @@ for arg in "$@"; do
         --no-sign)     DO_SIGN=0; DO_NOTARIZE=0 ;;
         --no-notarize) DO_NOTARIZE=0 ;;
         --no-install)  DO_INSTALL=0 ;;
+        --no-pkg)      DO_PKG=0 ;;
         --keep-build)  KEEP_BUILD=1 ;;
-        -h|--help)     sed -n '3,34p' "${BASH_SOURCE[0]}"; exit 0 ;;
+        -h|--help)     sed -n '3,40p' "${BASH_SOURCE[0]}"; exit 0 ;;
         *) echo "Unknown option: $arg" >&2; exit 2 ;;
     esac
 done
@@ -65,6 +73,7 @@ done
 # Optional config file holding the signing identity and notary profile.
 DW_SIGN_IDENTITY="${DW_SIGN_IDENTITY:-}"
 DW_NOTARY_PROFILE="${DW_NOTARY_PROFILE:-}"
+DW_INSTALLER_IDENTITY="${DW_INSTALLER_IDENTITY:-}"
 if [[ -f scripts/release.config ]]; then
     # shellcheck disable=SC1091
     source scripts/release.config
@@ -85,6 +94,11 @@ step "Preflight"
 for tool in cmake xcrun ditto codesign; do
     command -v "$tool" >/dev/null 2>&1 || die "'$tool' not found in PATH."
 done
+if [[ $DO_PKG -eq 1 ]]; then
+    for tool in pkgbuild productbuild pkgutil plutil; do
+        command -v "$tool" >/dev/null 2>&1 || die "'$tool' not found in PATH."
+    done
+fi
 ok "required tools present"
 
 VERSION="$(sed -n 's/^project(DomeWarp VERSION \([0-9.]*\).*/\1/p' CMakeLists.txt)"
@@ -103,6 +117,21 @@ if [[ $DO_SIGN -eq 1 ]]; then
     Available identities:
 $(security find-identity -v -p codesigning | sed 's/^/      /')"
     ok "signing identity found"
+
+    if [[ $DO_PKG -eq 1 ]]; then
+        [[ -n "$DW_INSTALLER_IDENTITY" ]] || die \
+"No installer signing identity configured.
+    Set DW_INSTALLER_IDENTITY in scripts/release.config (a \"Developer ID
+    Installer\" certificate), or re-run with --no-pkg.
+    Check for it with:  security find-identity -v | grep 'Developer ID Installer'"
+
+        # Installer certificates are not code-signing certificates, so they are
+        # not listed by '-p codesigning'; use the default policy.
+        security find-identity -v | grep -qF "$DW_INSTALLER_IDENTITY" || die \
+"Installer identity not found in the keychain:
+      $DW_INSTALLER_IDENTITY"
+        ok "installer identity found"
+    fi
 
     if [[ $DO_NOTARIZE -eq 1 ]]; then
         [[ -n "$DW_NOTARY_PROFILE" ]] || die \
@@ -196,6 +225,100 @@ rm -f "$ZIP"
 ditto -c -k --keepParent "$STAGE" "$ZIP"
 ok "$ZIP  ($(du -h "$ZIP" | cut -f1 | tr -d ' '))"
 
+# ---------------------------------------------------------------------- pkg --
+PKG=""
+if [[ $DO_PKG -eq 1 ]]; then
+    step "Installer package (.pkg)"
+
+    PKG_ROOT="$BUILD_DIR/pkgroot"
+    PKG_SCRIPTS="$BUILD_DIR/pkgscripts"
+    PKG_PLIST="$BUILD_DIR/pkg-components.plist"
+    PKG_COMPONENT="$BUILD_DIR/DomeWarp-component.pkg"
+    PKG="$DIST_DIR/DomeWarp-$VERSION-macOS.pkg"
+
+    rm -rf "$PKG_ROOT" "$PKG_SCRIPTS" "$PKG_PLIST" "$PKG_COMPONENT" "$PKG"
+    mkdir -p "$PKG_ROOT" "$PKG_SCRIPTS" "$DIST_DIR"
+
+    # Use the signed, stapled bundle exactly as it stands.
+    ditto "$BUNDLE" "$PKG_ROOT/$BUNDLE_NAME"
+
+    # Resolve caches OFX parameter descriptors; clear that cache on install so
+    # new controls show up. Runs as root after the files are in place.
+    cat > "$PKG_SCRIPTS/postinstall" <<EOS
+#!/bin/sh
+rm -f "$RESOLVE_CACHE" 2>/dev/null
+exit 0
+EOS
+    chmod 755 "$PKG_SCRIPTS/postinstall"
+
+    # By default the Installer "relocates" a bundle to wherever it finds an
+    # existing copy (for example a build folder on a developer's machine) and
+    # refuses to replace a bundle with the same or newer version. Always
+    # install to /Library/OFX/Plugins and always overwrite. The component plist
+    # is written out rather than generated with 'pkgbuild --analyze', which does
+    # not recognise a .ofx.bundle as a bundle.
+    cat > "$PKG_PLIST" <<EOP
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<array>
+    <dict>
+        <key>BundleHasStrictIdentifier</key>
+        <false/>
+        <key>BundleIsRelocatable</key>
+        <false/>
+        <key>BundleIsVersionChecked</key>
+        <false/>
+        <key>BundleOverwriteAction</key>
+        <string>upgrade</string>
+        <key>RootRelativeBundlePath</key>
+        <string>$BUNDLE_NAME</string>
+    </dict>
+</array>
+</plist>
+EOP
+    plutil -lint "$PKG_PLIST" >/dev/null || die "Generated component plist is invalid."
+
+    pkgbuild --root "$PKG_ROOT" \
+             --component-plist "$PKG_PLIST" \
+             --identifier "com.kaelalden.domewarp.installer" \
+             --version "$VERSION" \
+             --install-location "$INSTALL_DIR" \
+             --scripts "$PKG_SCRIPTS" \
+             "$PKG_COMPONENT" >/dev/null
+    ok "component package built"
+
+    if [[ $DO_SIGN -eq 1 ]]; then
+        productbuild --package "$PKG_COMPONENT" \
+                     --sign "$DW_INSTALLER_IDENTITY" --timestamp \
+                     "$PKG" >/dev/null
+        pkgutil --check-signature "$PKG" 2>&1 | sed 's/^/    /'
+        ok "installer signed"
+    else
+        productbuild --package "$PKG_COMPONENT" "$PKG" >/dev/null
+        warn "installer is UNSIGNED. Not fit for distribution."
+    fi
+
+    if [[ $DO_NOTARIZE -eq 1 ]]; then
+        echo "    submitting installer to Apple, this usually takes a few minutes..."
+        PKG_LOG="$BUILD_DIR/pkg-notarize.log"
+        xcrun notarytool submit "$PKG" \
+              --keychain-profile "$DW_NOTARY_PROFILE" \
+              --wait > "$PKG_LOG" 2>&1 || true
+        sed 's/^/    /' "$PKG_LOG"
+        grep -q "status: Accepted" "$PKG_LOG" || die \
+"Installer notarisation was not accepted. See the log above; fetch details with:
+    xcrun notarytool log <submission-id> --keychain-profile $DW_NOTARY_PROFILE"
+        ok "installer notarised"
+
+        xcrun stapler staple "$PKG" 2>&1 | sed 's/^/    /'
+        xcrun stapler validate "$PKG" 2>&1 | sed 's/^/    /'
+        ok "installer ticket stapled"
+    fi
+
+    ok "$PKG  ($(du -h "$PKG" | cut -f1 | tr -d ' '))"
+fi
+
 # ------------------------------------------------------------------ install --
 if [[ $DO_INSTALL -eq 1 ]]; then
     step "Installing locally"
@@ -232,6 +355,7 @@ echo "  archs      $(lipo -archs "$BINARY" 2>/dev/null || echo unknown)"
 echo "  signed     $([[ $DO_SIGN -eq 1 ]] && echo yes || echo 'NO - not fit for distribution')"
 echo "  notarised  $([[ $DO_NOTARIZE -eq 1 ]] && echo yes || echo no)"
 echo "  release    $ZIP"
+if [[ -n "$PKG" ]]; then echo "  installer  $PKG"; fi
 if [[ $DO_INSTALL -eq 1 ]]; then echo "  installed  $INSTALL_DIR/$BUNDLE_NAME"; fi
 echo
 echo "  Relaunch DaVinci Resolve to pick up the new build."

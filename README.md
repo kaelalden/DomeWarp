@@ -181,7 +181,7 @@ Contributions are accepted under the GPL v3.
 Maintainer-only; both scripts run tests, verify the binary, and package.
 
 ```sh
-./scripts/releaseDomeWarp-mac.sh      # signs, notarises, staples, zips, installs
+./scripts/releaseDomeWarp-mac.sh      # signs, notarises, staples, zips, builds .pkg, installs
 ./scripts/releaseDomeWarp-win.sh      # builds, verifies CUDA path, zips
 ```
 
@@ -193,6 +193,7 @@ Output lands in `dist/`. Useful flags on the macOS script while iterating:
 | `--no-sign` | unsigned build; fine locally, not for distribution |
 | `--no-install` | package only, leave `/Library/OFX/Plugins` alone |
 | `--keep-build` | reuse the existing `build-release` directory |
+| `--no-pkg` | skip the signed `.pkg` installer (zip only) |
 
 Signing and notarisation need your own Apple Developer credentials. Everything
 else — configure, build, tests, packaging — works without them.
@@ -208,8 +209,11 @@ else — configure, build, tests, packaging — works without them.
    xcrun notarytool store-credentials "DomeWarp" \
         --apple-id "you@example.com" --team-id "TEAMID" --password "xxxx-xxxx-xxxx-xxxx"
    ```
-3. Copy `scripts/release.config.example` to `scripts/release.config` and fill in
-   the identity string and profile name. **That file is gitignored — do not
+3. For the `.pkg` installer, also create a **Developer ID Installer**
+   certificate (separate from the Application one) and confirm with
+   `security find-identity -v | grep "Developer ID Installer"`.
+4. Copy `scripts/release.config.example` to `scripts/release.config` and fill in
+   the identity strings and profile name. **That file is gitignored — do not
    commit it.**
 
 Without signing and notarisation, macOS will refuse to load the plug-in on any
