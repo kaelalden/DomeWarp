@@ -84,6 +84,7 @@ public:
         , _srcW(0), _srcH(0), _srcStride(0)
         , _dstW(0), _dstH(0), _dstStride(0)
         , _dstX1(0), _dstY1(0)
+        , _eyeX0(0), _eyeBufY0(0), _eyeW(0), _eyeH(0), _eyeTopY(0.0f)
         , _quality(0), _oobOpaque(0), _srcPre(false)
     {
         _params = dwDefaultParams();
@@ -96,9 +97,10 @@ public:
         _srcPtr = src; _srcW = srcW; _srcH = srcH; _srcStride = srcStride;
         _dstPtr = dst; _dstW = dstW; _dstH = dstH; _dstStride = dstStride;
         _dstX1 = dstX1; _dstY1 = dstY1;
+        prepareEye();
     }
 
-    void setParams(const DwParams &p)  { _params = p; }
+    void setParams(const DwParams &p)  { _params = p; prepareEye(); }
     void setQuality(int q)             { _quality = q; }
     void setOutsideOpaque(int b)       { _oobOpaque = b; }
     void setSrcPreMultiplied(bool b)   { _srcPre = b; }
@@ -106,6 +108,17 @@ public:
     void multiThreadProcessImages(OfxRectI window);
 
 private:
+    // Input eye rectangle (the whole frame unless a stereo layout is in use),
+    // resolved once so the per-pixel path only reads it.
+    void prepareEye()
+    {
+        int ex0, ey0, ew, eh;
+        dwInputRect(_params, _srcW, _srcH, &ex0, &ey0, &ew, &eh);
+        _eyeX0 = ex0; _eyeW = ew; _eyeH = eh;
+        _eyeBufY0 = _srcH - ey0 - eh;               // buffer row of the eye's bottom
+        _eyeTopY  = (float)(ey0 + eh - 1);
+    }
+
     inline void fetch(int x, int y, int wrapX, float *out) const;
     inline void sampleBilinear(float sx, float sy, int wrapX, float *out) const;
     inline void sampleBicubic(float sx, float sy, int wrapX, float *out) const;
@@ -115,6 +128,8 @@ private:
     int _srcW, _srcH, _srcStride;
     int _dstW, _dstH, _dstStride;
     int _dstX1, _dstY1;
+    int _eyeX0, _eyeBufY0, _eyeW, _eyeH;
+    float _eyeTopY;
 
     DwParams _params;
     int      _quality;
@@ -122,24 +137,26 @@ private:
     bool     _srcPre;
 };
 
-// x, y are buffer coordinates (bottom-up), matching dwFetchTexel in the kernel.
+// x, y are eye-relative buffer coordinates (bottom-up), matching dwFetchTexel
+// in the kernels. The eye is the whole frame unless a stereo layout is in use.
 inline void DomeWarpProcessor::fetch(int x, int y, int wrapX, float *out) const
 {
     if (wrapX)
     {
-        int rx = x % _srcW;
-        if (rx < 0) rx += _srcW;
+        int rx = x % _eyeW;
+        if (rx < 0) rx += _eyeW;
         x = rx;
     }
     else
     {
         if (x < 0) x = 0;
-        if (x > _srcW - 1) x = _srcW - 1;
+        if (x > _eyeW - 1) x = _eyeW - 1;
     }
     if (y < 0) y = 0;
-    if (y > _srcH - 1) y = _srcH - 1;
+    if (y > _eyeH - 1) y = _eyeH - 1;
 
-    const float *p = _srcPtr + (size_t)y * (size_t)_srcStride * 4 + (size_t)x * 4;
+    const float *p = _srcPtr + (size_t)(y + _eyeBufY0) * (size_t)_srcStride * 4
+                   + (size_t)(x + _eyeX0) * 4;
 
     if (_srcPre)
     {
@@ -250,8 +267,8 @@ void DomeWarpProcessor::multiThreadProcessImages(OfxRectI window)
                 float px[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
                 if (m.valid)
                 {
-                    const float sxImg = m.srcX;
-                    const float syImg = (float)(_srcH - 1) - m.srcY;
+                    const float sxImg = m.srcX - (float)_eyeX0;
+                    const float syImg = _eyeTopY - m.srcY;
                     if (bicubic) sampleBicubic(sxImg, syImg, m.wrapX, px);
                     else         sampleBilinear(sxImg, syImg, m.wrapX, px);
                 }
@@ -324,6 +341,7 @@ private:
     OFX::Clip *_srcClip;
 
     OFX::ChoiceParam  *_inProj, *_inFishMap, *_inCircleFit, *_equiOrient;
+    OFX::ChoiceParam  *_inStereo, *_inEye;
     OFX::DoubleParam  *_inFov, *_inScale, *_inTransX, *_inTransY;
     OFX::DoubleParam  *_warpAmt;   OFX::ChoiceParam *_warpMode;
     OFX::DoubleParam  *_tiltX, *_panY, *_rollZ;
@@ -346,6 +364,8 @@ DomeWarpPlugin::DomeWarpPlugin(OfxImageEffectHandle handle)
     _inProj      = fetchChoiceParam("inProj");
     _inFishMap   = fetchChoiceParam("inFishMap");
     _equiOrient  = fetchChoiceParam("equiOrient");
+    _inStereo    = fetchChoiceParam("inStereo");
+    _inEye       = fetchChoiceParam("inEye");
     _inFov       = fetchDoubleParam("inFov");
     _inCircleFit = fetchChoiceParam("inCircleFit");
     _inScale     = fetchDoubleParam("inScale");
@@ -401,6 +421,11 @@ void DomeWarpPlugin::updateEnabledState(double t)
     _outFishMap->setEnabled(outFish);
     _equiOrient->setEnabled(inEqui || outEqui);
 
+    // Stereo packing only applies to an equirect input; the eye choice only
+    // matters once a stereo layout is picked.
+    _inStereo->setEnabled(inEqui);
+    _inEye->setEnabled(inEqui && pGet(_inStereo, t) != DW_STEREO_MONO);
+
     // Sphere-map is always 360 and equirect FOV is implied, so the FOV and
     // circle-fit controls are inert for those projections.
     _inCircleFit->setEnabled(inCircle);
@@ -411,7 +436,7 @@ void DomeWarpPlugin::updateEnabledState(double t)
 void DomeWarpPlugin::changedParam(const OFX::InstanceChangedArgs &args,
                                   const std::string &paramName)
 {
-    if (paramName == "inProj" || paramName == "outProj")
+    if (paramName == "inProj" || paramName == "outProj" || paramName == "inStereo")
         updateEnabledState(args.time);
 }
 
@@ -427,6 +452,8 @@ DwParams DomeWarpPlugin::gather(double t)
     p.inTransX    = (float)pGet(_inTransX, t);
     p.inTransY    = (float)pGet(_inTransY, t);
     p.equiOrient  = pGet(_equiOrient, t);
+    p.inStereo    = pGet(_inStereo, t);
+    p.inEye       = pGet(_inEye, t);
 
     p.warpAmt     = (float)pGet(_warpAmt, t);
     p.warpMode    = pGet(_warpMode, t);
@@ -766,6 +793,19 @@ void DomeWarpFactory::describeInContext(OFX::ImageEffectDescriptor &desc, OFX::C
             mkChoice(desc, page, 0, "equiOrient", "Equirect Orientation", DW_ORIENT_DOME);
         p->appendOption("Fulldome (zenith up, front at bottom)");
         p->appendOption("AE VR Converter (front centred)");
+    }
+    {
+        OFX::ChoiceParamDescriptor *p =
+            mkChoice(desc, page, 0, "inStereo", "Equirect Stereo Layout", DW_STEREO_MONO);
+        p->appendOption("Mono");
+        p->appendOption("Over / Under (top = left eye)");
+        p->appendOption("Side by Side (left half = left eye)");
+    }
+    {
+        OFX::ChoiceParamDescriptor *p =
+            mkChoice(desc, page, 0, "inEye", "Equirect Eye", 0);
+        p->appendOption("Left eye");
+        p->appendOption("Right eye");
     }
     mkDouble(desc, page, 0, "inFov", "Input FOV", 180.0, 1.0, 360.0, 1.0, 360.0);
     {

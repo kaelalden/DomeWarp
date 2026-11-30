@@ -101,6 +101,9 @@ enum DwCircleFit { DW_CF_HEIGHT = 0, DW_CF_WIDTH = 1, DW_CF_DIAG = 2 };
 
 enum DwOrient { DW_ORIENT_DOME = 0, DW_ORIENT_AE = 1 };
 
+// Stereo packing of an equirect input. Left eye is the top / left half.
+enum DwStereo { DW_STEREO_MONO = 0, DW_STEREO_OU = 1, DW_STEREO_SBS = 2 };
+
 enum DwWarpMode { DW_WARP_POWER = 0, DW_WARP_LENS = 1 };
 
 enum DwGuideMode { DW_GUIDE_SRC = 0, DW_GUIDE_DOME = 1, DW_GUIDE_BOTH = 2 };
@@ -119,6 +122,8 @@ struct DwParams
     float inTransX;
     float inTransY;
     int   equiOrient;
+    int   inStereo;       // DwStereo: how the equirect input is packed
+    int   inEye;          // 0 = left (top / left half), 1 = right
 
     // warp
     float warpAmt;
@@ -532,6 +537,29 @@ DW_FN DwStage dwOutputStage(const DwParams p, float fx, float fy, int W, int H)
     return st;
 }
 
+// -------------------------------------------------------- input eye rectangle ---
+// The part of the source frame the input projection lives in, in top-down
+// pixels. The whole frame, except for an equirect input packed as an
+// over/under or side-by-side stereo pair, where it is the chosen eye. The
+// samplers wrap and clamp inside this rectangle so the two eyes never bleed
+// into each other at the seam.
+DW_FN void dwInputRect(const DwParams p, int W, int H,
+                       int DW_PTR *x0, int DW_PTR *y0, int DW_PTR *w, int DW_PTR *h)
+{
+    *x0 = 0; *y0 = 0; *w = W; *h = H;
+    if (p.inProj != DW_PROJ_EQUI && p.inProj != DW_PROJ_EQUIFIT) return;
+    if (p.inStereo == DW_STEREO_OU)
+    {
+        *h  = H / 2;
+        *y0 = (p.inEye != 0) ? *h : 0;
+    }
+    else if (p.inStereo == DW_STEREO_SBS)
+    {
+        *w  = W / 2;
+        *x0 = (p.inEye != 0) ? *w : 0;
+    }
+}
+
 // ======================================================== MAP ONE PIXEL ======
 DW_FN DwMap dwMapPixel(const DwParams p, float fx, float fy, int W, int H)
 {
@@ -624,6 +652,13 @@ DW_FN DwMap dwMapPixel(const DwParams p, float fx, float fy, int W, int H)
     float uy = (py - p.inTransY) / isc;
 
     // ---- normalised source coords -> source pixels ----------------------------
+    // An equirect input may be one eye of a stereo pair packed into the frame,
+    // in which case the equirect below fills that eye's rectangle, not the frame.
+    int ex0, ey0, ew, eh;
+    dwInputRect(p, W, H, &ex0, &ey0, &ew, &eh);
+    float ecx = (float)ex0 + ((float)ew - 1.0f) * 0.5f;
+    float ecy = (float)ey0 + ((float)eh - 1.0f) * 0.5f;
+
     int inCirc = (p.inProj == DW_PROJ_FISH || p.inProj == DW_PROJ_SPHERE);
 
     if (inCirc)
@@ -638,19 +673,22 @@ DW_FN DwMap dwMapPixel(const DwParams p, float fx, float fy, int W, int H)
     }
     else if (p.inProj == DW_PROJ_EQUIFIT)
     {
+        float eWsq = (float)ew * par;
+        float eHf  = (float)eh;
         float cw, ch;
-        if (Wsq / Hf >= 2.0f) { ch = Hf;  cw = 2.0f * Hf; }
-        else                  { cw = Wsq; ch = 0.5f * Wsq; }
+        if (eWsq / eHf >= 2.0f) { ch = eHf;  cw = 2.0f * eHf; }
+        else                    { cw = eWsq; ch = 0.5f * eWsq; }
         if (DW_ABS(uy) > 1.0f) m.valid = 0;
-        m.srcX = cx + (ux * 0.5f * cw) / par;
-        m.srcY = cy - (uy * 0.5f * ch);
-        m.wrapX = (cw >= Wsq - 0.5f) ? 1 : 0;
+        m.srcX = ecx + (ux * 0.5f * cw) / par;
+        m.srcY = ecy - (uy * 0.5f * ch);
+        m.wrapX = (cw >= eWsq - 0.5f) ? 1 : 0;
     }
     else if (p.inProj == DW_PROJ_EQUI)
     {
+        float eWsq = (float)ew * par;
         if (DW_ABS(uy) > 1.0f) m.valid = 0;
-        m.srcX = cx + (ux * 0.5f * Wsq) / par;
-        m.srcY = cy - (uy * 0.5f * Hf);
+        m.srcX = ecx + (ux * 0.5f * eWsq) / par;
+        m.srcY = ecy - (uy * 0.5f * (float)eh);
         m.wrapX = 1;
     }
     else
@@ -659,8 +697,8 @@ DW_FN DwMap dwMapPixel(const DwParams p, float fx, float fy, int W, int H)
         m.srcY = cy - (uy * 0.5f * Wsq);
     }
 
-    if (!m.wrapX && (m.srcX < -0.5f || m.srcX > (float)W - 0.5f)) m.valid = 0;
-    if (m.srcY < -0.5f || m.srcY > Hf - 0.5f) m.valid = 0;
+    if (!m.wrapX && (m.srcX < (float)ex0 - 0.5f || m.srcX > (float)(ex0 + ew) - 0.5f)) m.valid = 0;
+    if (m.srcY < (float)ey0 - 0.5f || m.srcY > (float)(ey0 + eh) - 0.5f) m.valid = 0;
 
     // ---- mask -----------------------------------------------------------------
     if (p.maskOn)
@@ -676,6 +714,7 @@ DW_FN DwParams dwDefaultParams()
     p.inProj = DW_PROJ_FISH; p.inFishMap = DW_FM_EQUIDIST; p.inFovDeg = 180.0f;
     p.inCircleFit = DW_CF_HEIGHT; p.inScale = 1.0f; p.inTransX = 0.0f; p.inTransY = 0.0f;
     p.equiOrient = DW_ORIENT_DOME;
+    p.inStereo = DW_STEREO_MONO; p.inEye = 0;
     p.warpAmt = 0.0f; p.warpMode = DW_WARP_LENS;
     p.tiltXDeg = 0.0f; p.panYDeg = 0.0f; p.rollZDeg = 0.0f;
     p.offX = 0.0f; p.offY = 0.0f; p.offZ = 0.0f;

@@ -562,6 +562,108 @@ static void testNadirCap()
     check(lbl, litMid < (W / 4) / 4);
 }
 
+// ---------------------------------------------------------------------------
+static void testStereoInput()
+{
+    printf("\n[stereo equirect input]  eye rectangles, wrap and seam isolation\n");
+
+    const int W = 400, H = 400;      // a packed pair: two 400x200 eyes (over/under)
+    DwParams p = dwDefaultParams();
+    p.inProj = DW_PROJ_EQUI; p.outProj = DW_PROJ_FISH; p.outFovDeg = 180.0f;
+
+    // 1. Mono is untouched: the rectangle is the whole frame.
+    {
+        int x0, y0, w, h;
+        dwInputRect(p, W, H, &x0, &y0, &w, &h);
+        check("mono: rectangle is the whole frame", x0 == 0 && y0 == 0 && w == W && h == H);
+    }
+
+    // 2. Over/under: left = top half, right = bottom half; source rows stay inside.
+    for (int eye = 0; eye < 2; eye++)
+    {
+        p.inStereo = DW_STEREO_OU; p.inEye = eye;
+        int x0, y0, w, h;
+        dwInputRect(p, W, H, &x0, &y0, &w, &h);
+        char nm[96];
+        snprintf(nm, sizeof nm, "over/under eye %d: rect y0=%d h=%d", eye, y0, h);
+        check(nm, x0 == 0 && w == W && h == H / 2 && y0 == (eye ? H / 2 : 0));
+
+        float lo = 1e9f, hi = -1e9f; int n = 0;
+        for (int a = 0; a < 360; a += 3)
+        for (int b = 2; b < 88; b += 2)
+        {
+            // direction at polar angle b from the zenith, azimuth a
+            float th = b * DW_D2R, ph = a * DW_D2R;
+            // find the output pixel for this direction via the fisheye
+            float r = th / DW_HALFPI;
+            float fx = (W - 1) * 0.5f + r * 0.5f * H * cosf(ph);
+            float fy = (H - 1) * 0.5f - r * 0.5f * H * sinf(ph);
+            DwMap m = dwMapPixel(p, fx, fy, W, H);
+            if (!m.valid) continue;
+            lo = fminf(lo, m.srcY); hi = fmaxf(hi, m.srcY); n++;
+        }
+        snprintf(nm, sizeof nm, "over/under eye %d: source rows [%.1f, %.1f] stay in the eye", eye, lo, hi);
+        float eyeLo = (eye ? H / 2 : 0) - 0.5f, eyeHi = (eye ? H : H / 2) - 0.5f;
+        check(nm, n > 100 && lo >= eyeLo - 1e-3f && hi <= eyeHi + 1e-3f);
+    }
+
+    // 3. Side by side: columns stay in the chosen half, and wrap is per eye.
+    for (int eye = 0; eye < 2; eye++)
+    {
+        p.inStereo = DW_STEREO_SBS; p.inEye = eye;
+        int x0, y0, w, h;
+        dwInputRect(p, W, H, &x0, &y0, &w, &h);
+        char nm[96];
+        snprintf(nm, sizeof nm, "side-by-side eye %d: rect x0=%d w=%d", eye, x0, w);
+        check(nm, y0 == 0 && h == H && w == W / 2 && x0 == (eye ? W / 2 : 0));
+
+        float lo = 1e9f, hi = -1e9f; int n = 0, wrapped = 0;
+        for (int a = 0; a < 360; a += 3)
+        for (int b = 2; b < 88; b += 2)
+        {
+            float th = b * DW_D2R, ph = a * DW_D2R, r = th / DW_HALFPI;
+            float fx = (W - 1) * 0.5f + r * 0.5f * H * cosf(ph);
+            float fy = (H - 1) * 0.5f - r * 0.5f * H * sinf(ph);
+            DwMap m = dwMapPixel(p, fx, fy, W, H);
+            if (!m.valid) continue;
+            lo = fminf(lo, m.srcX); hi = fmaxf(hi, m.srcX); n++; wrapped += m.wrapX;
+        }
+        snprintf(nm, sizeof nm, "side-by-side eye %d: source cols [%.1f, %.1f] stay in the half", eye, lo, hi);
+        float cLo = (eye ? W / 2 : 0) - 0.5f, cHi = (eye ? W : W / 2) - 0.5f;
+        check(nm, n > 100 && lo >= cLo - 1e-3f && hi <= cHi + 1e-3f && wrapped == n);
+    }
+
+    // 4. Equivalence: one eye of an over/under pair maps exactly like the same
+    //    eye supplied as a mono frame of its own size.
+    {
+        const int EW = 400, EH = 200;
+        DwParams mono = dwDefaultParams();
+        mono.inProj = DW_PROJ_EQUI; mono.outProj = DW_PROJ_FISH; mono.outFovDeg = 180.0f;
+        DwParams ou = mono; ou.inStereo = DW_STEREO_OU; ou.inEye = 1;
+        float worst = 0.0f; int n = 0;
+        // Same output direction through both setups must land on the same eye texel.
+        for (int a = 0; a < 360; a += 11)
+        for (int b = 5; b < 85; b += 5)
+        {
+            float th = b * DW_D2R, ph = a * DW_D2R, r = th / DW_HALFPI;
+            // mono eye frame: 400x200 -> fisheye circle fits height 200
+            float fxm = (EW - 1) * 0.5f + r * 0.5f * EH * cosf(ph);
+            float fym = (EH - 1) * 0.5f - r * 0.5f * EH * sinf(ph);
+            // packed frame: 400x400 -> circle fits height 400
+            float fxp = (EW - 1) * 0.5f + r * 0.5f * (EH * 2) * cosf(ph);
+            float fyp = (EH * 2 - 1) * 0.5f - r * 0.5f * (EH * 2) * sinf(ph);
+            DwMap m1 = dwMapPixel(mono, fxm, fym, EW, EH);
+            DwMap m2 = dwMapPixel(ou,   fxp, fyp, EW, EH * 2);
+            if (!m1.valid || !m2.valid) continue;
+            float dx = fabsf(m1.srcX - m2.srcX);
+            float dy = fabsf((m1.srcY + EH) - m2.srcY);          // right eye sits EH rows down
+            worst = fmaxf(worst, fmaxf(dx, dy)); n++;
+        }
+        char nm[96]; snprintf(nm, sizeof nm, "over/under right eye == standalone eye (worst %.2e px)", worst);
+        check(nm, n > 50 && worst < 2e-3f);
+    }
+}
+
 int main()
 {
     printf("DomeWarpCore -- geometry verification\n");
@@ -579,6 +681,7 @@ int main()
     testOutputRotate();
     testSpinDirection();
     testNadirCap();
+    testStereoInput();
     printf("\n=====================================\n");
     printf("passed %d   failed %d\n", g_pass, g_fail);
     return g_fail == 0 ? 0 : 1;

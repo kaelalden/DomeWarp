@@ -13,9 +13,11 @@ using namespace metal;
 // ------------------------------------------------------------------ sampling --
 static inline float4 dwFetchTexel(device const float4 *src,
                                   int x, int y,
-                                  int W, int H, int stride,
+                                  int W, int H, int ox, int oy, int stride,
                                   int wrapX, int srcPre)
 {
+    // x, y, W, H are relative to the input eye rectangle (the whole frame
+    // unless a stereo layout is in use); ox, oy place it in the buffer.
     if (wrapX)
     {
         int rx = x % W;
@@ -28,7 +30,7 @@ static inline float4 dwFetchTexel(device const float4 *src,
     }
     y = clamp(y, 0, H - 1);
 
-    float4 c = src[y * stride + x];
+    float4 c = src[(y + oy) * stride + (x + ox)];
 
     // Filtering across an alpha edge is only correct on premultiplied values.
     if (srcPre == 0) { c.rgb *= c.a; }
@@ -37,7 +39,7 @@ static inline float4 dwFetchTexel(device const float4 *src,
 
 static inline float4 dwSampleBilinear(device const float4 *src,
                                       float sx, float sy,
-                                      int W, int H, int stride,
+                                      int W, int H, int ox, int oy, int stride,
                                       int wrapX, int srcPre)
 {
     float fx0 = floor(sx);
@@ -47,10 +49,10 @@ static inline float4 dwSampleBilinear(device const float4 *src,
     float tx  = sx - fx0;
     float ty  = sy - fy0;
 
-    float4 c00 = dwFetchTexel(src, x0,     y0,     W, H, stride, wrapX, srcPre);
-    float4 c10 = dwFetchTexel(src, x0 + 1, y0,     W, H, stride, wrapX, srcPre);
-    float4 c01 = dwFetchTexel(src, x0,     y0 + 1, W, H, stride, wrapX, srcPre);
-    float4 c11 = dwFetchTexel(src, x0 + 1, y0 + 1, W, H, stride, wrapX, srcPre);
+    float4 c00 = dwFetchTexel(src, x0,     y0,     W, H, ox, oy, stride, wrapX, srcPre);
+    float4 c10 = dwFetchTexel(src, x0 + 1, y0,     W, H, ox, oy, stride, wrapX, srcPre);
+    float4 c01 = dwFetchTexel(src, x0,     y0 + 1, W, H, ox, oy, stride, wrapX, srcPre);
+    float4 c11 = dwFetchTexel(src, x0 + 1, y0 + 1, W, H, ox, oy, stride, wrapX, srcPre);
 
     return mix(mix(c00, c10, tx), mix(c01, c11, tx), ty);
 }
@@ -65,7 +67,7 @@ static inline float dwCatmull(float t)
 
 static inline float4 dwSampleBicubic(device const float4 *src,
                                      float sx, float sy,
-                                     int W, int H, int stride,
+                                     int W, int H, int ox, int oy, int stride,
                                      int wrapX, int srcPre)
 {
     float fx0 = floor(sx);
@@ -85,7 +87,7 @@ static inline float4 dwSampleBicubic(device const float4 *src,
         {
             float w = dwCatmull(float(i) - tx) * wy;
             if (w == 0.0f) continue;
-            acc  += dwFetchTexel(src, x0 + i, y0 + j, W, H, stride, wrapX, srcPre) * w;
+            acc  += dwFetchTexel(src, x0 + i, y0 + j, W, H, ox, oy, stride, wrapX, srcPre) * w;
             wsum += w;
         }
     }
@@ -114,6 +116,13 @@ kernel void domeWarpKernel(device const float4 *src [[buffer(0)]],
     const float inv  = 1.0f / float(ss);
     const float norm = 1.0f / float(ss * ss);
 
+    // Input eye rectangle (top-down). Samplers work relative to it, with the
+    // buffer origin of its bottom row passed alongside.
+    int ex0, ey0, ew, eh;
+    dwInputRect(p, d.srcW, d.srcH, &ex0, &ey0, &ew, &eh);
+    const int   eyeBufY0 = d.srcH - ey0 - eh;
+    const float eyeTopY  = float(ey0 + eh - 1);
+
     // OFX buffers run bottom-up; the core works top-down.
     const float fxLeft = float(px);
     const float fyTop  = float(d.dstH - 1 - py);
@@ -131,12 +140,12 @@ kernel void domeWarpKernel(device const float4 *src [[buffer(0)]],
         float4 c = float4(0.0f);
         if (m.valid != 0)
         {
-            const float sxImg = m.srcX;
-            const float syImg = float(d.srcH - 1) - m.srcY;
+            const float sxImg = m.srcX - float(ex0);
+            const float syImg = eyeTopY - m.srcY;
             c = bicubic
-                  ? dwSampleBicubic(src, sxImg, syImg, d.srcW, d.srcH,
+                  ? dwSampleBicubic(src, sxImg, syImg, ew, eh, ex0, eyeBufY0,
                                     d.srcStride, m.wrapX, d.srcPre)
-                  : dwSampleBilinear(src, sxImg, syImg, d.srcW, d.srcH,
+                  : dwSampleBilinear(src, sxImg, syImg, ew, eh, ex0, eyeBufY0,
                                      d.srcStride, m.wrapX, d.srcPre);
         }
         else if (d.oobOpaque != 0)

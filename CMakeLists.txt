@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(DomeWarp VERSION 0.10.0 LANGUAGES CXX)
+project(DomeWarp VERSION 0.11.0 LANGUAGES CXX)
 
 # Bump the version above and nothing else: it drives the log banner, the OFX
 # plug-in version (which invalidates Resolve's descriptor cache) and the
@@ -96,7 +96,10 @@ set(DW_METAL_VERIFY OFF)
 if(APPLE)
     find_program(DW_XCRUN xcrun)
     if(DW_XCRUN)
-        execute_process(COMMAND ${DW_XCRUN} -f metal
+        # Run the compiler rather than just locating it: xcrun finds the metal
+        # shim even when the Metal Toolchain component has not been downloaded,
+        # and only executing it shows whether it will really work.
+        execute_process(COMMAND ${DW_XCRUN} -sdk macosx metal --version
                         RESULT_VARIABLE _metal_rc OUTPUT_QUIET ERROR_QUIET)
         if(_metal_rc EQUAL 0)
             set(DW_METAL_VERIFY ON)
@@ -117,7 +120,7 @@ if(DW_METAL_VERIFY)
 else()
     add_custom_target(DomeWarpShaderCheck)
     if(APPLE)
-        message(WARNING "xcrun metal not found; shader errors will only appear at render time")
+        message(WARNING "Metal compiler not usable (is the Metal Toolchain installed? xcodebuild -downloadComponent MetalToolchain); shader errors will only appear at render time")
     endif()
 endif()
 
