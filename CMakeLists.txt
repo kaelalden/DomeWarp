@@ -192,7 +192,16 @@ if(APPLE)
         "-framework CoreFoundation")
 endif()
 
-set_property(TARGET DomeWarp PROPERTY CUDA_ARCHITECTURES 75 86 89)
+# Native code for Turing, Ampere and Ada. Blackwell (RTX 50-series, sm_120)
+# needs CUDA 12.8+. Without native code a GPU falls back to JIT-compiling PTX,
+# which fails when the PTX is newer than the driver.
+set(DW_CUDA_ARCHS 75 86 89)
+if(CMAKE_CUDA_COMPILER_VERSION VERSION_GREATER_EQUAL 12.8)
+    list(APPEND DW_CUDA_ARCHS 120)
+endif()
+set_property(TARGET DomeWarp PROPERTY CUDA_ARCHITECTURES ${DW_CUDA_ARCHS})
+
+
 if(MSVC)
     target_compile_options(DomeWarp PRIVATE $<$<COMPILE_LANGUAGE:CXX>:/W3>)
     target_compile_definitions(DomeWarp PRIVATE _CRT_SECURE_NO_WARNINGS)
