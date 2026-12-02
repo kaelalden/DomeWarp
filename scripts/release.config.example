@@ -8,3 +8,13 @@ DW_NOTARY_PROFILE="DomeWarp"
 # Installer certificate for the .pkg (a different certificate from the
 # Application one). Check: security find-identity -v | grep "Developer ID Installer"
 DW_INSTALLER_IDENTITY="Developer ID Installer: Your Name (TEAMID)"
+
+# ---- Windows (scripts/releaseDomeWarp-win.sh) -------------------------------
+# Git Bash style paths. signtool.exe and ISCC.exe are found automatically if
+# they are in the usual places; the Azure files have no standard location.
+#DW_SIGNTOOL="/c/Program Files (x86)/Windows Kits/10/bin/<version>/x64/signtool.exe"
+DW_AZURE_DLIB="/c/path/to/Azure.CodeSigning.Dlib.dll"
+DW_AZURE_METADATA="/c/path/to/metadata.json"
+#DW_ISCC="/c/Program Files (x86)/Inno Setup 6/ISCC.exe"
+# AZURE_TENANT_ID / AZURE_CLIENT_ID / AZURE_CLIENT_SECRET come from the
+# environment. Do not put the secret in this file.
